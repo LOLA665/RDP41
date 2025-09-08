@@ -1,0 +1,51 @@
+name: Secure Windows 11 RDP with Tailscale OAuth
+
+on:
+  workflow_dispatch:
+
+jobs:
+  setup_secure_rdp:
+    runs-on: windows-latest
+    timeout-minutes: 360  # max 6 hours on hosted runner
+
+    steps:
+      - name: Checkout repository (optional)
+        uses: actions/checkout@v3
+
+      - name: Connect to Tailscale with OAuth client and tags
+        uses: tailscale/github-action@v3
+        with:
+          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
+          tags: tag:rdp-access
+
+      - name: Enable Remote Desktop and configure firewall
+        shell: powershell
+        run: |
+          Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server' -Name 'fDenyTSConnections' -Value 0
+          Enable-NetFirewallRule -DisplayGroup 'Remote Desktop'
+
+      - name: Generate random RDP password for "runneradmin"
+        id: gen_pass
+        shell: powershell
+        run: |
+          $chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
+          $password = -join ((1..16) | ForEach-Object { $chars[(Get-Random -Maximum $chars.Length)] })
+          echo "rdp_password=$password" >> $env:GITHUB_OUTPUT
+          $securePass = ConvertTo-SecureString $password -AsPlainText -Force
+          Set-LocalUser -Name "runneradmin" -Password $securePass
+
+      - name: Show Tailscale VPN IP and RDP credentials
+        shell: powershell
+        run: |
+          $tailscaleIp = tailscale ip -4
+          Write-Host "============================================"
+          Write-Host "Connect to Tailscale VPN IP: $tailscaleIp"
+          Write-Host "RDP Username: runneradmin"
+          Write-Host "RDP Password: ${{ steps.gen_pass.outputs.rdp_password }}"
+          Write-Host "============================================"
+
+      - name: Keep session alive for 6 hours
+        shell: powershell
+        run: Start-Sleep -Seconds 21600
+        
